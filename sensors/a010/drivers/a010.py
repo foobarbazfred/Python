@@ -4,8 +4,6 @@
 # driver for MaixSense A010 by CPython
 #
 
-
-
 DEFAULT_BAUD = 115200
 
 BAUD_TABLE = {
@@ -168,10 +166,6 @@ class A010:
             #print('dummy', dummy)
             time.sleep(0.5)
 
-
-
-
-    
         return recv
     
     def get_BINN_mode(self, verbose=False):
@@ -385,10 +379,10 @@ class A010:
          depth_array = [[val * self.unit / 10 for val in image[x : x + self.col]] for x in range(0, self.col * self.row, self.col)]
          return depth_array
     
-    
-
+#-----------------------------------------    
+# sample
 #-----------------------------------------
-
+PORT = '/dev/ttyUSB0'  # mdify as your env
 def main():
     import serial
     ser = serial.Serial(PORT, DEFAULT_BAUD, timeout=1)
@@ -406,91 +400,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-
-# 
-# 
-# 
-# 
-# 
-# 
-# 
-#     if False:
-#       print('serial test')
-#       with serial.Serial(PORT, DEFAULT_BAUD, timeout=1) as ser:
-#     
-#         # send
-#         ser.write(b"+AT\r")
-#     
-#         # receive
-#         resp = ser.read(64) 
-#         print(resp)
-#     
-#         set_mode_setting()
-#     
-#         show_ISP_setting(ser)
-#         show_BINN_setting(ser)
-#         show_DISP_setting(ser)
-#         show_BAUD_setting(ser)
-#         show_UNIT_setting(ser)
-#         show_FPS_setting(ser)
-#     
-#     
-#     print('bye')
-#     
-#     
-#     if False:
-#       show_ISP_setting(ser)
-#       show_BINN_setting(ser)
-#       show_DISP_setting(ser)
-#       show_BAUD_setting(ser)
-#       show_UNIT_setting(ser)
-#       show_FPS_setting(ser)
-#     
-#     if False:
-#       # test for ISP
-#       set_ISP_mode(ser,ISP_OFF)
-#       show_ISP_setting(ser,verbose=True)
-#       set_ISP_mode(ser,ISP_ON)
-#       show_ISP_setting(ser, verbose=True)
-#     
-#     
-#     # test for BINN
-#     #  set_BINN_mode(ser,BINN_MODE_100X100)
-#     #  show_BINN_setting(ser,verbose=True) 
-#      
-#     #  set_BINN_mode(ser,BINN_MODE_50X50)
-#     #  show_BINN_setting(ser,verbose=True)
-#     
-#     
-#     if False:
-#       
-#      set_BINN_mode(ser,BINN_MODE_25X25)
-#      show_BINN_setting(ser,verbose=True)
-#     
-#     #  set_UNIT(ser, 0)
-#     #  show_UNIT_setting(ser)
-#     
-#        
-#      set_UNIT(ser, 9)
-#      show_UNIT_setting(ser)
-#     
-#     #  set_FPS(ser, 1)
-#     #  show_FPS_setting(ser)
-#     
-#     #  set_FPS(ser, 19)
-#     #  show_FPS_setting(ser)
-#       
-#      set_FPS(ser, 3)
-#      show_FPS_setting(ser)
-#     
-#     if False:
-#     
-#       show_DISP_setting(ser, True)
-#       set_DISP_mode(ser,'usb', True)
-#       show_DISP_setting(ser,True)
-#     
-#     # serial test
-#     # b'OK\r\n'
-#     # bye
-#       
-# 
