@@ -4,6 +4,10 @@
 # driver for MaixSense A010 by CPython
 #
 
+    
+import pdb
+from datetime import datetime
+
 DEFAULT_BAUD = 115200
 
 BAUD_TABLE = {
@@ -15,6 +19,9 @@ BAUD_TABLE = {
 BINN_MODE_100X100 = 1
 BINN_MODE_50X50 = 2
 BINN_MODE_25X25 = 4
+
+RETRY_COUNT=10
+
 
 import time
 
@@ -28,14 +35,100 @@ class A010:
           self.row = None
           self.image_last_seq_number = -1  # var for read image
           self.received_lest = b''   # var for read image
+          self.last_frame =  {'perf_counter':None, 'date_time': None, 'seq_number' : None , 'image':None, 'depth' : None, 'speed' : None}
+          self.frame = {'perf_counter':None, 'date_time': None, 'seq_number' : None , 'image': None, 'depth' : None, 'speed' : None}
+
+    def calc_speed(self):
+        if self.last_frame['perf_counter'] is None:
+             return None
+        #import pdb
+        #pdb.set_trace()
+        speed = [[0 for _ in range(self.col)] for _ in range(self.row)]
+        #elasped_sec = (self.frame['perf_counter'] - self.last_frame['perf_counter'])/1_000_000_000
+        elasped_sec = self.frame['perf_counter'] - self.last_frame['perf_counter']
+        for y in range(self.row):
+            for x in range(self.col):
+                  speed[y][x] = (self.frame['depth'][y][x] - self.last_frame['depth'][y][x])/elasped_sec  # apprach is positive
+        return speed
+
+    def get_measure_all(self, update_image = False):
+        if update_image:
+            self.read_image()
+        return  self.frame
+
+    def get_depth(self, update_image = False):
+        if update_image:
+            self.read_image()
+        return self.frame['depth']
+
+    def get_speed(self, update_image = False):
+        if update_image:
+            self.read_image()
+        return self.frame['speed']
+
+    def read_image(self):
+    
+        received = b''
+        while True:
+            # wait until sync
+            while not self.is_sync(received):
+               if self.serial.in_waiting > 0:
+                   received = self.serial.read(self.serial.in_waiting)
+               else:
+                   time.sleep(0.01)
+        
+            while len(received) < 647:
+                if self.serial.in_waiting > 0:
+                    received += self.serial.read(self.serial.in_waiting)
+                    print('r', len(received), end='')
+                else:
+                   time.sleep(0.01)
+        
+            # data backup to last_frame
+            self.last_frame['perf_counter'] = self.frame['perf_counter']
+            self.last_frame['date_time'] = self.frame['date_time']
+            self.last_frame['seq_number'] = self.frame['seq_number']
+            self.last_frame['image'] = self.frame['image']
+            self.last_frame['depth'] = self.frame['depth']
+
+            #print('read complete', len(received))
+            _,  length, attributes, images, parity, _ = self._parse_received(received)
+            #print(attributes)    
+            col_size, row_seize, seq_number = self._parse_attributes(attributes)
+            if seq_number > self.image_last_seq_number:
+                #print('received new received', seq_number)
+                self.image_last_seq_number = seq_number
+                if len(received) > 647:
+                      self.received_lest = received[647:]
+                else:
+                      self.received_lest = b''
+                break
+            else:
+                #print('received same received', seq_number)
+                if len(received) == 647:
+                      received = b''
+                else:
+                      received = received[647:]
+                time.sleep(0.05)
+        
+        ts = datetime.now()
+        self.frame['date_time'] = ts.isoformat(timespec="microseconds")
+        self.frame['perf_counter'] = time.perf_counter()    #_ns()   
+        self.frame['seq_number'] = seq_number
+        self.frame['image'] = images
+        self.frame['depth'] = [[val * self.unit / 10 for val in images[x : x + self.col]] for x in range(0, self.col * self.row, self.col)]
+        self.frame['speed'] = self.calc_speed()
+        return images
+    
 
     #
     # handling only bytes type
     # mode is str type
     # return value is int or None
     #
-    def get_mode_setting(self, mode, verbose=False):
+    def _get_mode_setting(self, mode, verbose=False):
     
+        #verbose = True
         #import pdb
         #pdb.set_trace()
     
@@ -70,9 +163,9 @@ class A010:
     # mode is str type
     # value in arg is int
     # return True or False
-    def set_mode(self, mode, value, verbose=False):
+    def _set_mode(self, mode, value, verbose=False):
     
-        verbose = True
+        #verbose = True
     
         #send
         send_str = f'AT+{mode}={value:d}\r'
@@ -105,7 +198,7 @@ class A010:
     
         print('start to off')
         #get setting value
-        recv = set_mode(self.serial, 'ISP', type)
+        recv = self._set_mode('ISP', type)
         time.sleep(1)
     
         # wait for switch transfer
@@ -123,10 +216,15 @@ class A010:
     #      b'1' : ISP on
     #
     def get_ISP_mode(self, verbose=False):
-    
-        #get setting value
-        recv = self.get_mode_setting('ISP', verbose)
-        return recv
+
+        isp_mode = None
+        for _ in range(RETRY_COUNT):
+            while not isp_mode:
+                disp_mode = self._get_mode_setting('ISP', verbose)
+                time.sleep(0.01)
+        return binn_mode
+
+
     
     def show_ISP_setting(self, verbose=False):
     
@@ -146,7 +244,7 @@ class A010:
     #
     
     def set_BINN_mode(self, type):
-        recv = self.set_mode('BINN', type)
+        recv = self._set_mode('BINN', type)
         if recv:
             if type == BINN_MODE_100X100:
                self.col = 100
@@ -165,18 +263,20 @@ class A010:
             dummy = self.serial.read(self.serial.in_waiting)
             #print('dummy', dummy)
             time.sleep(0.5)
-
         return recv
     
     def get_BINN_mode(self, verbose=False):
-    
-        #get setting value
-        recv = self.get_mode_setting('BINN', verbose)
-        return recv
-    
+
+        binn_mode = None
+        for _ in range(RETRY_COUNT):
+            while not binn_mode:
+                binn_mode = self._get_mode_setting('BINN', verbose)
+                time.sleep(0.01)
+        return binn_mode
+
     def show_BINN_setting(self, verbose=False):
     
-        resp = get_BINN_mode(verbose)
+        resp = self.get_BINN_mode(verbose)
         if resp == BINN_MODE_100X100:
            print('BINN: output 100x100 pixel')
         elif resp == BINN_MODE_50X50:
@@ -189,16 +289,17 @@ class A010:
     #
     # disp_target
     # args:
+    #   on_off:
+    #    True (on) , False (off)
     #   disp_target:
     #     'lcd'
     #     'usb'
     #     'uart'
     #
-    def set_DISP_mode(self, disp_target,on_off):
+    def set_DISP_mode(self, disp_target, on_off):
     
         if disp_target not in ('lcd', 'usb', 'uart'):
               return('Error! not supported target')
-    
     
         if disp_target == 'lcd':
                flag = 0x01
@@ -219,18 +320,25 @@ class A010:
         else:
            new_setting = current_setting & (~flag)
     
-        return self.set_mode('DISP', new_setting)
+        return self._set_mode('DISP', new_setting)
     
     def get_DISP_mode(self, verbose=False):
     
-        return self.get_mode_setting('DISP', verbose)
-    
+        disp_mode = None
+        for _ in range(RETRY_COUNT):
+            while not disp_mode:
+                disp_mode = self._get_mode_setting('DISP', verbose)
+                time.sleep(0.01)
+        return disp_mode
+
     def show_DISP_setting(self, verbose=False):
     
-        resp = self.get_DISP_mode(verbose)
+        #import pdb
+        #pdb.set_trace()
+        disp_mode = self.get_DISP_mode(verbose)
         if verbose:
-            print(resp)
-        disp_mode = int(resp)
+            print(disp_mode)
+        #disp_mode = int(resp)
         if disp_mode >=0 and disp_mode <= 7:
             print('DISP: ', end='')
             if disp_mode & 1:
@@ -246,12 +354,11 @@ class A010:
     def get_BAUD_mode(self):
     
         #get setting value
-        recv = self.get_mode_setting('BAUD')
+        recv = self._get_mode_setting('BAUD')
         return recv
     
     def show_BAUD_setting(self):
     
-        pdb.set_trace()
         resp = get_BAUD_mode(ser)
         baud_type = int(resp)
         if baud_type in BAUD_TABLE:
@@ -262,8 +369,13 @@ class A010:
     
     def get_UNIT_mode(self):
     
-        return self.get_mode_setting('UNIT')
-    
+        unit = None
+        for _ in range(RETRY_COUNT):
+            while not unit:
+                unit = self._get_mode_setting('UNIT')
+                time.sleep(0.01)
+        return unit
+
     def set_UNIT(self, unit):
     
         if unit >=0 and unit <= 9:
@@ -272,15 +384,14 @@ class A010:
            print('Error! in UNIT, value is out of range')
            return None
 
-        ret = self.set_mode('UNIT', unit)
+        ret = self._set_mode('UNIT', unit)
         if ret:
            self.unit = unit
         return ret
     
     def show_UNIT_setting(self):
     
-        resp = self.get_UNIT_mode()
-        unit = int(resp)
+        unit = self.get_UNIT_mode()
         if unit >= 0 and unit <= 9:
             print(f'UNIT: {unit:d}', end='')
             if unit == 0:
@@ -292,8 +403,13 @@ class A010:
     
     def get_FPS_mode(self):
     
-        return get_mode_setting('FPS')
-    
+        fps = None
+        for _ in range(RETRY_COUNT):
+            while not fps:
+                fps = self._get_mode_setting('FPS')
+                time.sleep(0.01)
+        return fps
+
     def set_FPS(self, fps):
     
         if fps >= 1 and fps <= 19:
@@ -301,19 +417,18 @@ class A010:
         else:
              print('Error! value is out of range')
              return None
-        return self.set_mode('FPS', fps)
+        return self._set_mode('FPS', fps)
     
     def show_FPS_setting(self):
     
-        resp = self.get_FPS_mode()
-        fps = int(resp)
+        fps = self.get_FPS_mode()
         if fps >= 1 and fps <= 19:
            print(f'FPS: {fps:d} (frames per second)')
         else:
            print('Error! FPS is out of range')
     
     
-    def parse_received(self, received):
+    def _parse_received(self, received):
        header = received[0:2]
        length = received[2:4]
        attributes = received[4:4+16]
@@ -322,7 +437,7 @@ class A010:
        end_mark = received[4+16+25*25+1:4+16+25*25+2]
        return header,  length, attributes, images, parity, end_mark
     
-    def parse_attributes(self, attributes):
+    def _parse_attributes(self, attributes):
        row_size = attributes[10]
        col_size = attributes[11]
        seq_number = int.from_bytes(attributes[12:14], 'little')
@@ -334,69 +449,127 @@ class A010:
        else:
           return False
     
-    def read_image(self):
-    
-        received = b''
-        
-        while True:
-            # wait until sync
-            while not self.is_sync(received):
-               if self.serial.in_waiting > 0:
-                   received = self.serial.read(self.serial.in_waiting)
-               else:
-                   time.sleep(0.01)
-        
-            while len(received) < 647:
-                if self.serial.in_waiting > 0:
-                    received += self.serial.read(self.serial.in_waiting)
-                    print('r', len(received), end='')
-                else:
-                   time.sleep(0.01)
-        
-            #print('read complete', len(received))
-            _,  length, attributes, images, parity, _ = self.parse_received(received)
-            #print(attributes)    
-            col_size, row_seize, seq_number = self.parse_attributes(attributes)
-            if seq_number > self.image_last_seq_number:
-                print('received new received', seq_number)
-                self.image_last_seq_number = seq_number
-                if len(received) > 647:
-                      self.received_lest = received[647:]
-                else:
-                      self.received_lest = b''
-                break
-            else:
-                #print('received same received', seq_number)
-                if len(received) == 647:
-                      received = b''
-                else:
-                      received = received[647:]
-                time.sleep(0.05)
-        
-        return images
-    
-    def get_depth(self, image):
-         depth_array = [[val * self.unit / 10 for val in image[x : x + self.col]] for x in range(0, self.col * self.row, self.col)]
-         return depth_array
-    
-#-----------------------------------------    
-# sample
+
 #-----------------------------------------
-PORT = '/dev/ttyUSB0'  # mdify as your env
+
+a010 = None
 def main():
     import serial
+    PORT= '/dev/ttyUSB0'
     ser = serial.Serial(PORT, DEFAULT_BAUD, timeout=1)
+
+    global a010
     a010 = A010(ser)
     a010.set_DISP_mode('usb', False)
+    a010.show_DISP_setting()
     a010.set_UNIT(9)
-    a010.set_FPS(4)
+    a010.show_UNIT_setting()
+    a010.set_FPS(5)
+    a010.show_FPS_setting()
     a010.set_BINN_mode(BINN_MODE_25X25)
+    a010.show_BINN_setting()
     a010.set_DISP_mode('usb', True)
-    while True:
-        image = a010.read_image()
+    for _ in range(10):
+        #image = a010.read_image()
         print('-----------------------------------')
-        print(image)
-        print(a010.get_depth(image))
+        #print(image)
+        print(a010.get_speed(update_image=True))
+        
 
 if __name__ == '__main__':
     main()
+
+# 
+# 
+# 
+# 
+# 
+# 
+# 
+#     if False:
+#       print('serial test')
+#       with serial.Serial(PORT, DEFAULT_BAUD, timeout=1) as ser:
+#     
+#         # send
+#         ser.write(b"+AT\r")
+#     
+#         # receive
+#         resp = ser.read(64) 
+#         print(resp)
+#     
+#         set_mode_setting()
+#     
+#         show_ISP_setting(ser)
+#         show_BINN_setting(ser)
+#         show_DISP_setting(ser)
+#         show_BAUD_setting(ser)
+#         show_UNIT_setting(ser)
+#         show_FPS_setting(ser)
+#     
+#     
+#     print('bye')
+#     
+#     
+#     if False:
+#       show_ISP_setting(ser)
+#       show_BINN_setting(ser)
+#       show_DISP_setting(ser)
+#       show_BAUD_setting(ser)
+#       show_UNIT_setting(ser)
+#       show_FPS_setting(ser)
+#     
+#     if False:
+#       # test for ISP
+#       set_ISP_mode(ser,ISP_OFF)
+#       show_ISP_setting(ser,verbose=True)
+#       set_ISP_mode(ser,ISP_ON)
+#       show_ISP_setting(ser, verbose=True)
+#     
+#     
+#     # test for BINN
+#     #  set_BINN_mode(ser,BINN_MODE_100X100)
+#     #  show_BINN_setting(ser,verbose=True) 
+#      
+#     #  set_BINN_mode(ser,BINN_MODE_50X50)
+#     #  show_BINN_setting(ser,verbose=True)
+#     
+#     
+#     if False:
+#       
+#      set_BINN_mode(ser,BINN_MODE_25X25)
+#      show_BINN_setting(ser,verbose=True)
+#     
+#     #  set_UNIT(ser, 0)
+#     #  show_UNIT_setting(ser)
+#     
+#        
+#      set_UNIT(ser, 9)
+#      show_UNIT_setting(ser)
+#     
+#     #  set_FPS(ser, 1)
+#     #  show_FPS_setting(ser)
+#     
+#     #  set_FPS(ser, 19)
+#     #  show_FPS_setting(ser)
+#       
+#      set_FPS(ser, 3)
+#      show_FPS_setting(ser)
+#     
+#     if False:
+#     
+#       show_DISP_setting(ser, True)
+#       set_DISP_mode(ser,'usb', True)
+#       show_DISP_setting(ser,True)
+#     
+#     # serial test
+#     # b'OK\r\n'
+#     # bye
+#       
+# 
+
+
+
+
+# usbipd list
+# usbipd bind --busid 2-1
+# usbipd attach --wsl --busid 2-1
